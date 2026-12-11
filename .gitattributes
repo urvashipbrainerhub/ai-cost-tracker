@@ -1,0 +1,7 @@
+# Normalize line endings; scripts and configs that run on Linux stay LF.
+* text=auto
+*.sh text eol=lf
+*.yml text eol=lf
+*.tf text eol=lf
+*.hcl text eol=lf
+Dockerfile text eol=lf

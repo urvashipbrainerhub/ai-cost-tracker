@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AI Cost Tracker</title>
+  <style>
+    :root {
+      --surface-0: #f6f6f4;
+      --surface-1: #ffffff;
+      --border: #e4e4e0;
+      --grid: #ececec;
+      --text-primary: #191919;
+      --text-secondary: #666666;
+      --critical: #dc3c3d;
+      --good: #0a8a1f;
+      /* Categorical slots, fixed order (validated default palette, light). */
+      --series-1: #257de0; --series-2: #f47230; --series-3: #00b894; --series-4: #f2a600;
+      --series-5: #ee7fac; --series-6: #008a17; --series-7: #6a4ce2; --series-8: #ec4647;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --surface-0: #111111;
+        --surface-1: #191919;
+        --border: #2c2c2c;
+        --grid: #2a2a2a;
+        --text-primary: #efefef;
+        --text-secondary: #9c9c9c;
+        --critical: #eb6263;
+        --good: #0aac23;
+        --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --series-4: #d28e05;
+        --series-5: #e24d8b; --series-6: #0aac23; --series-7: #9887ef; --series-8: #eb6263;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; padding: 32px 24px 48px;
+      font: 14px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      background: var(--surface-0); color: var(--text-primary);
+    }
+    main { max-width: 1080px; margin: 0 auto; }
+    header { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+    h1 { font-size: 22px; margin: 0 0 4px; }
+    .muted { color: var(--text-secondary); }
+    .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin: 24px 0; }
+    .tile, .panel { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; }
+    .tile { padding: 16px 18px; }
+    .tile .label { color: var(--text-secondary); font-size: 13px; }
+    .tile .value { font-size: 28px; font-weight: 600; font-variant-numeric: tabular-nums; margin-top: 4px; }
+    .status { font-size: 13px; margin-top: 4px; }
+    .status.over { color: var(--critical); }
+    .status.ok { color: var(--good); }
+    .panel { padding: 18px; }
+    .panel h2 { font-size: 15px; margin: 0 0 12px; }
+    .chart-wrap { position: relative; height: 360px; }
+    details { margin-top: 16px; }
+    summary { cursor: pointer; color: var(--text-secondary); }
+    table { width: 100%; border-collapse: collapse; margin-top: 8px; font-variant-numeric: tabular-nums; }
+    th, td { text-align: right; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+    th:first-child, td:first-child { text-align: left; }
+    th { color: var(--text-secondary); font-weight: 500; }
+    .empty { padding: 48px 0; text-align: center; }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <div>
+      <h1>AI Cost Tracker</h1>
+      <div class="muted">Daily AI API spend by model, {{ data.start }} to {{ data.end }} (UTC)</div>
+    </div>
+    <div class="muted">Today's figure is partial: provider data can lag a few hours.</div>
+  </header>
+
+  {% set k = data.kpis %}
+  <section class="tiles">
+    <div class="tile">
+      <div class="label">Today so far</div>
+      <div class="value">${{ "%.2f"|format(k.today) }}</div>
+      {% if k.daily_budget is not none %}
+        {% if k.today > k.daily_budget %}
+          <div class="status over">&#9888; Over budget (${{ "%.2f"|format(k.daily_budget) }}/day)</div>
+        {% else %}
+          <div class="status ok">&#10003; Within budget (${{ "%.2f"|format(k.daily_budget) }}/day)</div>
+        {% endif %}
+      {% endif %}
+    </div>
+    <div class="tile">
+      <div class="label">Last 7 days</div>
+      <div class="value">${{ "%.2f"|format(k.last_7_days) }}</div>
+    </div>
+    <div class="tile">
+      <div class="label">Last 30 days</div>
+      <div class="value">${{ "%.2f"|format(k.last_30_days) }}</div>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h2>Daily cost by model (USD)</h2>
+    {% if data.series %}
+      <div class="chart-wrap"><canvas id="chart" aria-label="Stacked bar chart of daily cost by model" role="img"></canvas></div>
+      <details>
+        <summary>Show as table</summary>
+        <table>
+          <thead>
+            <tr><th>Day</th>{% for s in data.series %}<th>{{ s.model }}</th>{% endfor %}<th>Total</th></tr>
+          </thead>
+          <tbody>
+            {% for i in range(data.labels|length - 1, -1, -1) %}
+              <tr>
+                <td>{{ data.labels[i] }}</td>
+                {% for s in data.series %}<td>${{ "%.2f"|format(s["values"][i]) }}</td>{% endfor %}
+                <td><strong>${{ "%.2f"|format(data.daily_totals[i]) }}</strong></td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </details>
+    {% else %}
+      <div class="empty muted">No cost data yet. Run the sync job: <code>python -m app.sync</code></div>
+    {% endif %}
+  </section>
+</main>
+
+{% if data.series %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.6/dist/chart.umd.min.js"></script>
+<script>
+  const data = {{ data | tojson }};
+  const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  const usd = (v) => "$" + Number(v).toFixed(2);
+  let chart;
+
+  function render() {
+    if (chart) chart.destroy();
+    const surface = css("--surface-1");
+    const lastIndex = data.series.length - 1;
+    chart = new Chart(document.getElementById("chart"), {
+      type: "bar",
+      data: {
+        labels: data.labels.map((d) => d.slice(5)),
+        datasets: data.series.map((s, i) => ({
+          label: s.model,
+          data: s.values,
+          backgroundColor: css(`--series-${i + 1}`),
+          // 2px surface gap between stacked segments; rounded top on the last one.
+          borderColor: surface,
+          borderWidth: { top: 2 },
+          borderSkipped: "bottom",
+          borderRadius: i === lastIndex ? { topLeft: 4, topRight: 4 } : 0,
+          maxBarThickness: 28,
+        })),
+      },
+      options: {
+        maintainAspectRatio: false,
+        interaction: { mode: "index", intersect: false },
+        scales: {
+          x: {
+            stacked: true,
+            grid: { display: false },
+            ticks: { color: css("--text-secondary"), maxRotation: 0, autoSkipPadding: 12 },
+          },
+          y: {
+            stacked: true,
+            beginAtZero: true,
+            border: { display: false },
+            grid: { color: css("--grid") },
+            ticks: { color: css("--text-secondary"), callback: (v) => "$" + v },
+          },
+        },
+        plugins: {
+          legend: {
+            position: "top",
+            align: "start",
+            labels: { color: css("--text-primary"), boxWidth: 12, boxHeight: 12, useBorderRadius: true, borderRadius: 2 },
+          },
+          tooltip: {
+            callbacks: {
+              title: (items) => data.labels[items[0].dataIndex],
+              label: (item) => ` ${item.dataset.label}: ${usd(item.raw)}`,
+              footer: (items) => "Total: " + usd(data.daily_totals[items[0].dataIndex]),
+            },
+          },
+        },
+      },
+    });
+  }
+
+  render();
+  window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", render);
+</script>
+{% endif %}
+</body>
+</html>

@@ -1,0 +1,105 @@
+# Infrastructure: Terraform for Azure.
+# - Pull request touching infra/  -> fmt, validate, plan (review the plan in the log)
+# - Run workflow (manual)         -> plan + apply, in the "production" environment
+name: Infrastructure
+
+on:
+  pull_request:
+    paths: ["infra/**", ".github/workflows/infra.yml"]
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: terraform-prod
+  cancel-in-progress: false
+
+env:
+  ARM_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+  ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+  ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+  ARM_USE_OIDC: "true"
+  TF_IN_AUTOMATION: "true"
+  TF_VAR_resource_group_name: ${{ vars.AZURE_RESOURCE_GROUP || 'rg-aicost' }}
+  TF_VAR_prefix: ${{ vars.AZURE_APP_PREFIX || 'aicost' }}
+  TF_VAR_ghcr_username: ${{ github.repository_owner }}
+  TF_VAR_ghcr_token: ${{ secrets.GHCR_READ_TOKEN }}
+  TF_VAR_dashboard_password: ${{ secrets.DASHBOARD_PASSWORD }}
+  TF_VAR_anthropic_admin_key: ${{ secrets.ANTHROPIC_ADMIN_KEY }}
+  TF_VAR_slack_webhook_url: ${{ secrets.SLACK_WEBHOOK_URL }}
+  TF_VAR_budget_alert_email: ${{ vars.BUDGET_ALERT_EMAIL }}
+
+defaults:
+  run:
+    working-directory: infra/terraform
+
+jobs:
+  plan:
+    name: Plan (pull request)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+
+      - name: Set image name
+        run: echo "TF_VAR_container_image=ghcr.io/${GITHUB_REPOSITORY,,}:latest" >> "$GITHUB_ENV"
+
+      - name: Init
+        run: >-
+          terraform init -input=false
+          -backend-config="resource_group_name=${{ vars.TFSTATE_RESOURCE_GROUP }}"
+          -backend-config="storage_account_name=${{ vars.TFSTATE_STORAGE_ACCOUNT }}"
+          -backend-config="container_name=tfstate"
+          -backend-config="key=prod.terraform.tfstate"
+          -backend-config="use_azuread_auth=true"
+
+      - name: Format check
+        run: terraform fmt -check -recursive
+
+      - name: Validate
+        run: terraform validate
+
+      - name: Plan
+        run: terraform plan -input=false -lock-timeout=120s
+
+  apply:
+    name: Plan and apply
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+
+      - name: Set image name
+        run: echo "TF_VAR_container_image=ghcr.io/${GITHUB_REPOSITORY,,}:latest" >> "$GITHUB_ENV"
+
+      - name: Init
+        run: >-
+          terraform init -input=false
+          -backend-config="resource_group_name=${{ vars.TFSTATE_RESOURCE_GROUP }}"
+          -backend-config="storage_account_name=${{ vars.TFSTATE_STORAGE_ACCOUNT }}"
+          -backend-config="container_name=tfstate"
+          -backend-config="key=prod.terraform.tfstate"
+          -backend-config="use_azuread_auth=true"
+
+      - name: Plan
+        run: terraform plan -input=false -lock-timeout=120s -out=tfplan
+
+      - name: Apply
+        run: terraform apply -input=false -lock-timeout=120s tfplan
+
+      - name: Show outputs
+        run: |
+          {
+            echo "### Infrastructure applied"
+            echo "- Dashboard: $(terraform output -raw app_url) (login: admin)"
+            echo "- Next: set repository variable AZURE_DEPLOY_ENABLED=true to turn on auto-deploys."
+          } >> "$GITHUB_STEP_SUMMARY"

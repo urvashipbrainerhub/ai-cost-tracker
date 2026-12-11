@@ -1,0 +1,12 @@
+# Only needed when running Terraform by hand (e.g. in Azure Cloud Shell).
+# The Infrastructure workflow passes these as TF_VAR_* from GitHub instead.
+# Copy to terraform.tfvars (git-ignored) and fill in.
+
+container_image    = "ghcr.io/your-github-user/ai-cost-tracker:latest"
+ghcr_username      = "your-github-user"
+ghcr_token         = ""   # read:packages token, if the image is private
+dashboard_password = "change-me-to-something-long"
+
+# anthropic_admin_key = "sk-ant-admin..."
+# slack_webhook_url   = "https://hooks.slack.com/services/..."
+# budget_alert_email  = "you@example.com"
